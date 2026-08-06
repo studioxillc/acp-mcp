@@ -19,7 +19,8 @@
   "scripts": {
     "build": "tsup && tsc --emitDeclarationOnly --declaration",
     "test": "bun test",
-    "lint": "eslint src tests"
+    "lint": "eslint src tests",
+    "inspector": "npx -y @modelcontextprotocol/inspector bun run ./examples/basic.ts"
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.1",
