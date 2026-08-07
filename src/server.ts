@@ -210,8 +210,6 @@ export class AcpMcpServer {
           const pending = this.pendingPermissions.get(id);
           
           if (!pending) {
-            this.currentToolCallResolve = null;
-            this.currentToolCallReject = null;
             throw new Error(`No pending permission with ID: ${id}`);
           }
           
@@ -237,8 +235,6 @@ export class AcpMcpServer {
           } else {
             const command = this.commands.get(toolName);
             if (!command) {
-              this.currentToolCallResolve = null;
-              this.currentToolCallReject = null;
               throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`);
             }
             const args = (request.params.arguments || {}) as Record<string, unknown>;
