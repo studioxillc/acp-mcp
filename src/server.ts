@@ -52,7 +52,9 @@ export class AcpMcpServer {
       },
       {
         capabilities: {
-          tools: {},
+          tools: {
+            listChanged: true
+          },
         },
       }
     );
@@ -92,6 +94,7 @@ export class AcpMcpServer {
             for (const command of update.availableCommands) {
               this.commands.set(command.name, command);
             }
+            this.server.sendToolListChanged().catch(console.error);
           }
           else if (update.sessionUpdate === "agent_message_chunk") {
             if (update.content.type === "text") {
@@ -249,8 +252,11 @@ export class AcpMcpServer {
           await this.session.prompt(promptText);
         }
 
-        // Wait for the background loop to receive the 'stop' message
-        const finalResult = await responsePromise;
+        // Wait for the background loop to receive the 'stop' message, with a 30s timeout
+        const timeoutPromise = new Promise<string>((_, reject) =>
+          setTimeout(() => reject(new Error("Timeout waiting for agent response")), 30000)
+        );
+        const finalResult = await Promise.race([responsePromise, timeoutPromise]);
 
         return {
           content: [

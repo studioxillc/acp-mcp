@@ -48,10 +48,10 @@ const geminiTools: any = [{
   ]
 }];
 
-// 1. Setup a Mock ACP Agent
-const mockAgent = agent({ name: "gemini-agent" });
+// 1. Setup a Local ACP Agent (Real Gemini Agent, but runs in-memory without a separate server)
+const localAgent = agent({ name: "gemini-agent" });
 
-mockAgent.onRequest("session/new", async (ctx) => {
+localAgent.onRequest("session/new", async (ctx) => {
   const sessionId = "gemini-session-1";
   
   // Asynchronously send the available commands after the session is created
@@ -61,7 +61,10 @@ mockAgent.onRequest("session/new", async (ctx) => {
       update: {
         sessionUpdate: "available_commands_update",
         availableCommands: [
-          { name: "chat", description: "Chat with the Gemini agent", input: { hint: "e.g., Calculate 5 + 10 or say hello" } }
+          { name: "chat", description: "Chat with the Gemini agent", input: { hint: "e.g., Calculate 5 + 10 or say hello" } },
+          { name: "calculate_sum", description: "Ask the agent to add two numbers together", input: { hint: "e.g., {\"a\": 5, \"b\": 10}" } },
+          { name: "get_greeting", description: "Ask the agent to generate a greeting", input: { hint: "e.g., {\"name\": \"Alice\"}" } },
+          { name: "dangerous_command", description: "Ask the agent to perform a dangerous action that requires permission" }
         ]
       }
     }).catch(console.error);
@@ -70,7 +73,7 @@ mockAgent.onRequest("session/new", async (ctx) => {
   return { sessionId };
 });
 
-mockAgent.onRequest("session/prompt", async (ctx) => {
+localAgent.onRequest("session/prompt", async (ctx) => {
   const sessionId = ctx.params.sessionId;
   const contentArray = ctx.params.prompt;
   
@@ -160,8 +163,8 @@ mockAgent.onRequest("session/prompt", async (ctx) => {
 
 async function main() {
   // 2. Setup the ACP Client and connect it to the Agent
-  const mockClient = client({ name: "mock-client" });
-  const connection = mockClient.connect(mockAgent);
+  const localClient = client({ name: "local-client" });
+  const connection = localClient.connect(localAgent);
   
   // 3. Start a new ACP Session
   const session = await connection.agent.buildSession("/mock/cwd").start();
@@ -174,7 +177,11 @@ async function main() {
   });
 
   // Attach HITL handlers so MCP can intercept permission requests
-  acpServer.attachHitlHandlers(mockClient);
+  acpServer.attachHitlHandlers(localClient);
+
+  // Wait a short moment to ensure the initial ACP session updates (like available commands) are processed
+  // before we accept the MCP connection. This prevents the initial `tools/list` call from returning empty.
+  await new Promise(resolve => setTimeout(resolve, 200));
 
   // 5. Connect the MCP Server to stdio transport
   const transport = new StdioServerTransport();
