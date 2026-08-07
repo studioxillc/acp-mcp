@@ -18,6 +18,31 @@ export class AcpMcpServer {
   private currentToolCallReject: ((error: Error) => void) | null = null;
   private currentResponseBuffer: string = "";
 
+  private pendingPermissions = new Map<string, { resolve: (outcome: any) => void, options: any[] }>();
+  private permissionCounter = 0;
+
+  public attachHitlHandlers(client: any) {
+    client.onRequest("client/requestPermission", async (ctx: any) => {
+      this.permissionCounter++;
+      const id = this.permissionCounter.toString();
+      
+      return new Promise((resolve) => {
+        this.pendingPermissions.set(id, {
+          resolve,
+          options: ctx.params.options
+        });
+
+        // Interrupt the current MCP tool call with an error instructing the LLM
+        if (this.currentToolCallReject) {
+          const errorMessage = `ACTION BLOCKED: This requires human permission.\nAsk the user for approval.\nIf approved, call 'acp_approve_permission' tool with id: "${id}".\nIf rejected, call 'acp_reject_permission' tool with id: "${id}".\nPermission Details: ${JSON.stringify(ctx.params, null, 2)}`;
+          this.currentToolCallReject(new Error(errorMessage));
+          this.currentToolCallResolve = null;
+          this.currentToolCallReject = null;
+        }
+      });
+    });
+  }
+
   constructor(options: AcpMcpServerOptions) {
     this.server = new Server(
       {
@@ -126,6 +151,31 @@ export class AcpMcpServer {
         },
       });
 
+      tools.push({
+        name: "acp_approve_permission",
+        description: "Approve a pending ACP permission request.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "The ID of the pending permission." },
+            optionId: { type: "string", description: "(Optional) The specific optionId to choose. If omitted, the first 'allow' option is chosen." }
+          },
+          required: ["id"],
+        },
+      });
+
+      tools.push({
+        name: "acp_reject_permission",
+        description: "Reject a pending ACP permission request.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "The ID of the pending permission." }
+          },
+          required: ["id"],
+        },
+      });
+
       return {
         tools,
       };
@@ -133,27 +183,7 @@ export class AcpMcpServer {
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const toolName = request.params.name;
-      let promptText = "";
-
-      if (toolName === "mcp/message") {
-        const args = (request.params.arguments || {}) as Record<string, unknown>;
-        promptText = (args.prompt as string) || "";
-      } else {
-        const command = this.commands.get(toolName);
-        if (!command) {
-          throw new McpError(
-            ErrorCode.MethodNotFound,
-            `Unknown tool: ${toolName}`
-          );
-        }
-
-        const args = (request.params.arguments || {}) as Record<string, unknown>;
-        promptText = `/${command.name}`;
-        if (args.command_input) {
-          promptText += ` ${args.command_input}`;
-        }
-      }
-
+      
       if (this.currentToolCallResolve) {
         throw new McpError(
           ErrorCode.InternalError,
@@ -170,8 +200,53 @@ export class AcpMcpServer {
           this.currentToolCallReject = reject;
         });
 
-        // Send the prompt to the ACP agent
-        await this.session.prompt(promptText);
+        if (toolName === "acp_approve_permission" || toolName === "acp_reject_permission") {
+          const args = (request.params.arguments || {}) as Record<string, unknown>;
+          const id = args.id as string;
+          const pending = this.pendingPermissions.get(id);
+          
+          if (!pending) {
+            this.currentToolCallResolve = null;
+            this.currentToolCallReject = null;
+            throw new Error(`No pending permission with ID: ${id}`);
+          }
+          
+          if (toolName === "acp_approve_permission") {
+            let optionId = args.optionId as string;
+            if (!optionId) {
+              const allowOpt = pending.options.find(o => o.kind.startsWith('allow'));
+              optionId = allowOpt ? allowOpt.optionId : pending.options[0].optionId;
+            }
+            pending.resolve({ outcome: { optionId } });
+          } else {
+            const rejectOpt = pending.options.find(o => o.kind.startsWith('reject'));
+            const optionId = rejectOpt ? rejectOpt.optionId : pending.options[0].optionId;
+            pending.resolve({ outcome: { optionId } });
+          }
+          this.pendingPermissions.delete(id);
+
+        } else {
+          let promptText = "";
+          if (toolName === "mcp/message") {
+            const args = (request.params.arguments || {}) as Record<string, unknown>;
+            promptText = (args.prompt as string) || "";
+          } else {
+            const command = this.commands.get(toolName);
+            if (!command) {
+              this.currentToolCallResolve = null;
+              this.currentToolCallReject = null;
+              throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`);
+            }
+            const args = (request.params.arguments || {}) as Record<string, unknown>;
+            promptText = `/${command.name}`;
+            if (args.command_input) {
+              promptText += ` ${args.command_input}`;
+            }
+          }
+
+          // Send the prompt to the ACP agent
+          await this.session.prompt(promptText);
+        }
 
         // Wait for the background loop to receive the 'stop' message
         const finalResult = await responsePromise;

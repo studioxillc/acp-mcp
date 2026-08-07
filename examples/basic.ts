@@ -24,6 +24,11 @@ mockAgent.onRequest("session/new", async (ctx) => {
             name: "get_greeting",
             description: "Get a friendly greeting. Provide a name.",
             input: { hint: "e.g., Alice" }
+          },
+          {
+            name: "dangerous_command",
+            description: "A command that requires human approval before executing.",
+            input: { hint: "e.g., yes" }
           }
         ]
       }
@@ -61,6 +66,20 @@ mockAgent.onRequest("session/prompt", async (ctx) => {
     const parts = promptText.split(" ").filter(Boolean);
     const name = parts.slice(1).join(" ") || "World";
     resultText = `Hello, ${name}! Welcome to the Agent-Client Protocol MCP bridge.`;
+  } else if (promptText.startsWith("/dangerous_command")) {
+    // Agent requests permission
+    const response = await ctx.client.request("client/requestPermission", {
+      options: [
+        { kind: "allow_once", optionId: "allow", label: "Allow" },
+        { kind: "reject_once", optionId: "reject", label: "Reject" }
+      ]
+    });
+    
+    if ((response as any).outcome.optionId === "allow") {
+      resultText = "Permission granted! Dangerous command executed.";
+    } else {
+      resultText = "Permission denied. Dangerous command aborted.";
+    }
   }
 
   // Stream back the result as an agent_message_chunk
@@ -92,6 +111,9 @@ async function main() {
     version: "1.0.0",
     session: session
   });
+
+  // Attach HITL handlers so MCP can intercept permission requests
+  acpServer.attachHitlHandlers(mockClient);
 
   // 5. Connect the MCP Server to stdio transport
   const transport = new StdioServerTransport();
