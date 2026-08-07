@@ -1,24 +1,4 @@
-export interface AcpTool {
-  /**
-   * The name of the tool.
-   */
-  name: string;
-  
-  /**
-   * A human-readable description of what the tool does.
-   */
-  description?: string;
-  
-  /**
-   * JSON Schema describing the tool's parameters.
-   */
-  parameters: Record<string, unknown>;
-  
-  /**
-   * The function to execute when the tool is called.
-   */
-  handler: (args: Record<string, unknown>) => Promise<unknown>;
-}
+import type { ActiveSession } from "@agentclientprotocol/sdk";
 
 export interface AcpMcpServerOptions {
   /**
@@ -32,7 +12,7 @@ export interface AcpMcpServerOptions {
   version: string;
   
   /**
-   * The ACP tools to register.
+   * The active ACP session to bridge to MCP.
    */
-  tools?: AcpTool[];
+  session: ActiveSession;
 }

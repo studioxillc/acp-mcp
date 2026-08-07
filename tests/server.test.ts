@@ -1,35 +1,33 @@
 import { expect, test, describe } from "bun:test";
 import { AcpMcpServer } from "../src/server.js";
-import type { AcpTool } from "../src/types.js";
-
+import { agent, client } from "@agentclientprotocol/sdk";
 
 describe("AcpMcpServer", () => {
-  test("should instantiate and register tools", () => {
-    const mockTool: AcpTool = {
-      name: "test-tool",
-      description: "A test tool",
-      parameters: {
-        type: "object",
-        properties: {
-          input: { type: "string" },
-        },
-      },
-      handler: async (args) => {
-        return { success: true, input: args.input };
-      },
-    };
+  test("should instantiate with an active session", async () => {
+    // 1. Setup mock Agent
+    const mockAgent = agent({ name: "mock-agent" });
+    mockAgent.onRequest("session/new", async () => {
+      return { sessionId: "test-session" };
+    });
 
+    // 2. Setup mock Client
+    const mockClient = client({ name: "mock-client" });
+    const connection = mockClient.connect(mockAgent);
+    
+    // 3. Start a new ACP Session
+    const session = await connection.agent.buildSession("/test/cwd").start();
+
+    // 4. Instantiate AcpMcpServer
     const adapter = new AcpMcpServer({
       name: "test-server",
       version: "1.0.0",
-      tools: [mockTool],
+      session: session,
     });
 
     expect(adapter.server).toBeDefined();
-    
-    // Test duplicate registration
-    expect(() => {
-      adapter.registerTool(mockTool);
-    }).toThrow("Tool with name 'test-tool' is already registered.");
+
+    // Cleanup
+    session.dispose();
+    connection.close();
   });
 });

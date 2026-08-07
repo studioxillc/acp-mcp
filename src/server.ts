@@ -5,11 +5,18 @@ import {
   ErrorCode,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
-import type { AcpTool, AcpMcpServerOptions } from "./types.js";
+import type { AcpMcpServerOptions } from "./types.js";
+import type { ActiveSession, AvailableCommand } from "@agentclientprotocol/sdk";
 
 export class AcpMcpServer {
   public readonly server: Server;
-  private tools: Map<string, AcpTool>;
+  private session: ActiveSession;
+  private commands: Map<string, AvailableCommand>;
+  
+  // To handle tool calls and wait for response
+  private currentToolCallResolve: ((result: string) => void) | null = null;
+  private currentToolCallReject: ((error: Error) => void) | null = null;
+  private currentResponseBuffer: string = "";
 
   constructor(options: AcpMcpServerOptions) {
     this.server = new Server(
@@ -24,33 +31,85 @@ export class AcpMcpServer {
       }
     );
 
-    this.tools = new Map();
-    if (options.tools) {
-      for (const tool of options.tools) {
-        this.registerTool(tool);
-      }
-    }
+    this.session = options.session;
+    this.commands = new Map();
 
     this.setupHandlers();
+    
+    // Start listening for ACP session updates asynchronously
+    this.listenForUpdates().catch((err) => {
+      console.error("Error in ACP session update loop:", err);
+    });
   }
 
-  /**
-   * Register an ACP tool with the server.
-   */
-  public registerTool(tool: AcpTool) {
-    if (this.tools.has(tool.name)) {
-      throw new Error(`Tool with name '${tool.name}' is already registered.`);
+  private async listenForUpdates() {
+    while (true) {
+      try {
+        const message = await this.session.nextUpdate();
+
+        if (message.kind === "stop") {
+          // End of prompt turn
+          if (this.currentToolCallResolve) {
+            this.currentToolCallResolve(this.currentResponseBuffer);
+            this.currentToolCallResolve = null;
+            this.currentToolCallReject = null;
+            this.currentResponseBuffer = "";
+          }
+          continue;
+        }
+
+        if (message.kind === "session_update") {
+          const update = message.update;
+          
+          if (update.sessionUpdate === "available_commands_update") {
+            this.commands.clear();
+            for (const command of update.availableCommands) {
+              this.commands.set(command.name, command);
+            }
+          }
+          else if (update.sessionUpdate === "agent_message_chunk") {
+            if (update.content.type === "text") {
+              this.currentResponseBuffer += update.content.text;
+            }
+          }
+        }
+      } catch (error) {
+        if (this.currentToolCallReject) {
+          this.currentToolCallReject(error instanceof Error ? error : new Error(String(error)));
+          this.currentToolCallResolve = null;
+          this.currentToolCallReject = null;
+          this.currentResponseBuffer = "";
+        }
+        // If the session was closed or disposed, break the loop
+        break;
+      }
     }
-    this.tools.set(tool.name, tool);
   }
 
   private setupHandlers() {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
-      const tools = Array.from(this.tools.values()).map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.parameters,
-      }));
+      const tools = Array.from(this.commands.values()).map((command) => {
+        const inputSchema: Record<string, unknown> = {
+          type: "object",
+          properties: {},
+        };
+
+        if (command.input) {
+          inputSchema.properties = {
+            command_input: {
+              type: "string",
+              description: command.input.hint || "Command input",
+            },
+          };
+          inputSchema.required = ["command_input"];
+        }
+
+        return {
+          name: command.name,
+          description: command.description,
+          inputSchema,
+        };
+      });
 
       return {
         tools,
@@ -59,30 +118,58 @@ export class AcpMcpServer {
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const toolName = request.params.name;
-      const tool = this.tools.get(toolName);
+      const command = this.commands.get(toolName);
 
-      if (!tool) {
+      if (!command) {
         throw new McpError(
           ErrorCode.MethodNotFound,
           `Unknown tool: ${toolName}`
         );
       }
 
+      if (this.currentToolCallResolve) {
+        throw new McpError(
+          ErrorCode.InternalError,
+          `Another tool call is currently in progress on the ACP session.`
+        );
+      }
+
       try {
         const args = (request.params.arguments || {}) as Record<string, unknown>;
-        const result = await tool.handler(args);
-        
+        let promptText = `/${command.name}`;
+        if (args.command_input) {
+          promptText += ` ${args.command_input}`;
+        }
+
+        this.currentResponseBuffer = "";
+
+        // Create a promise to wait for the stop message
+        const responsePromise = new Promise<string>((resolve, reject) => {
+          this.currentToolCallResolve = resolve;
+          this.currentToolCallReject = reject;
+        });
+
+        // Send the prompt to the ACP agent
+        await this.session.prompt(promptText);
+
+        // Wait for the background loop to receive the 'stop' message
+        const finalResult = await responsePromise;
+
         return {
           content: [
             {
               type: "text",
-              text: typeof result === "string" ? result : JSON.stringify(result, null, 2),
+              text: finalResult || "Command executed successfully.",
             },
           ],
         };
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : String(error);
+        
+        this.currentToolCallResolve = null;
+        this.currentToolCallReject = null;
+        
         return {
           isError: true,
           content: [

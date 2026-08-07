@@ -1,53 +1,104 @@
 import { AcpMcpServer } from "../src/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { agent, client } from "@agentclientprotocol/sdk";
 
-const acpServer = new AcpMcpServer({
-  name: "example-acp-server",
-  version: "1.0.0",
-  tools: [
-    {
-      name: "calculate_sum",
-      description: "Add two numbers together",
-      parameters: {
-        type: "object",
-        properties: {
-          a: { type: "number" },
-          b: { type: "number" },
-        },
-        required: ["a", "b"],
-      },
-      handler: async (args: any) => {
-        return {
-          sum: args.a + args.b,
-        };
-      },
-    },
-    {
-      name: "get_greeting",
-      description: "Get a friendly greeting",
-      parameters: {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-        },
-        required: ["name"],
-      },
-      handler: async (args: any) => {
-        return {
-          message: `Hello, ${args.name}! Welcome to the Agent-Client Protocol MCP bridge.`,
-        };
-      },
-    },
-  ],
+// 1. Setup a Mock ACP Agent that provides tools via AvailableCommandsUpdate
+const mockAgent = agent({ name: "mock-agent" });
+
+mockAgent.onRequest("session/new", async (ctx) => {
+  const sessionId = "mock-session-1";
+  
+  // Asynchronously send the available commands after the session is created
+  setTimeout(() => {
+    ctx.client.notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [
+          {
+            name: "calculate_sum",
+            description: "Add two numbers together. Provide arguments separated by space.",
+            input: { hint: "e.g., 5 10" }
+          },
+          {
+            name: "get_greeting",
+            description: "Get a friendly greeting. Provide a name.",
+            input: { hint: "e.g., Alice" }
+          }
+        ]
+      }
+    }).catch(console.error);
+  }, 100);
+
+  return { sessionId };
+});
+
+mockAgent.onRequest("session/prompt", async (ctx) => {
+  const sessionId = ctx.params.sessionId;
+  const contentArray = ctx.params.prompt;
+  
+  // Extract text from the prompt content blocks
+  let promptText = "";
+  if (Array.isArray(contentArray)) {
+    for (const block of contentArray) {
+      if (block.type === "text") {
+        promptText += block.text;
+      }
+    }
+  }
+
+  // Parse the prompt to simulate command execution
+  let resultText = `Unknown command or format: ${promptText}`;
+  if (promptText.startsWith("/calculate_sum")) {
+    const parts = promptText.split(" ").filter(Boolean);
+    if (parts.length >= 3) {
+      const sum = Number(parts[1]) + Number(parts[2]);
+      resultText = `The sum is ${sum}`;
+    } else {
+      resultText = "Error: Please provide two numbers.";
+    }
+  } else if (promptText.startsWith("/get_greeting")) {
+    const parts = promptText.split(" ").filter(Boolean);
+    const name = parts.slice(1).join(" ") || "World";
+    resultText = `Hello, ${name}! Welcome to the Agent-Client Protocol MCP bridge.`;
+  }
+
+  // Stream back the result as an agent_message_chunk
+  await ctx.client.notify("session/update", {
+    sessionId,
+    update: {
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: resultText
+      }
+    }
+  });
+
+  return { stopReason: "end_turn" };
 });
 
 async function main() {
+  // 2. Setup the ACP Client and connect it to the Agent
+  const mockClient = client({ name: "mock-client" });
+  const connection = mockClient.connect(mockAgent);
+  
+  // 3. Start a new ACP Session
+  const session = await connection.agent.buildSession("/mock/cwd").start();
+  
+  // 4. Initialize AcpMcpServer with the active session
+  const acpServer = new AcpMcpServer({
+    name: "example-acp-server",
+    version: "1.0.0",
+    session: session
+  });
+
+  // 5. Connect the MCP Server to stdio transport
   const transport = new StdioServerTransport();
   await acpServer.server.connect(transport);
   
-  // Stdio server transports use stderr for logging so it doesn't interfere with stdio JSON messages
   console.error("ACP-MCP Server running on stdio.");
-  console.error("Tools registered:", acpServer.server.constructor.name);
+  console.error("Listening to ACP session updates for dynamic tool registration...");
 }
 
 main().catch((error) => {
