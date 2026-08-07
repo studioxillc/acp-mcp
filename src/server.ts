@@ -111,6 +111,21 @@ export class AcpMcpServer {
         };
       });
 
+      tools.push({
+        name: "mcp/message",
+        description: "Send a generic text prompt to the ACP agent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            prompt: {
+              type: "string",
+              description: "The text prompt or message to send to the agent.",
+            },
+          },
+          required: ["prompt"],
+        },
+      });
+
       return {
         tools,
       };
@@ -118,13 +133,25 @@ export class AcpMcpServer {
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const toolName = request.params.name;
-      const command = this.commands.get(toolName);
+      let promptText = "";
 
-      if (!command) {
-        throw new McpError(
-          ErrorCode.MethodNotFound,
-          `Unknown tool: ${toolName}`
-        );
+      if (toolName === "mcp/message") {
+        const args = (request.params.arguments || {}) as Record<string, unknown>;
+        promptText = (args.prompt as string) || "";
+      } else {
+        const command = this.commands.get(toolName);
+        if (!command) {
+          throw new McpError(
+            ErrorCode.MethodNotFound,
+            `Unknown tool: ${toolName}`
+          );
+        }
+
+        const args = (request.params.arguments || {}) as Record<string, unknown>;
+        promptText = `/${command.name}`;
+        if (args.command_input) {
+          promptText += ` ${args.command_input}`;
+        }
       }
 
       if (this.currentToolCallResolve) {
@@ -135,12 +162,6 @@ export class AcpMcpServer {
       }
 
       try {
-        const args = (request.params.arguments || {}) as Record<string, unknown>;
-        let promptText = `/${command.name}`;
-        if (args.command_input) {
-          promptText += ` ${args.command_input}`;
-        }
-
         this.currentResponseBuffer = "";
 
         // Create a promise to wait for the stop message
