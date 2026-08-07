@@ -6,7 +6,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { AcpMcpServerOptions } from "./types.js";
-import type { ActiveSession, AvailableCommand } from "@agentclientprotocol/sdk";
+import type { ActiveSession, AvailableCommand, Client } from "@agentclientprotocol/sdk";
 
 export class AcpMcpServer {
   public readonly server: Server;
@@ -18,23 +18,24 @@ export class AcpMcpServer {
   private currentToolCallReject: ((error: Error) => void) | null = null;
   private currentResponseBuffer: string = "";
 
-  private pendingPermissions = new Map<string, { resolve: (outcome: any) => void, options: any[] }>();
+  private pendingPermissions = new Map<string, { resolve: (outcome: unknown) => void, options: Record<string, unknown>[] }>();
   private permissionCounter = 0;
 
-  public attachHitlHandlers(client: any) {
-    client.onRequest("session/request_permission", async (ctx: any) => {
+  public attachHitlHandlers(client: Client) {
+    client.onRequest("session/request_permission", async (ctx: unknown) => {
+      const context = ctx as { params: { options: Record<string, unknown>[] } };
       this.permissionCounter++;
       const id = this.permissionCounter.toString();
       
       return new Promise((resolve) => {
         this.pendingPermissions.set(id, {
           resolve,
-          options: ctx.params.options
+          options: context.params.options
         });
 
         // Interrupt the current MCP tool call with an error instructing the LLM
         if (this.currentToolCallReject) {
-          const errorMessage = `ACTION BLOCKED: This requires human permission.\nAsk the user for approval.\nIf approved, call 'acp_approve_permission' tool with id: "${id}".\nIf rejected, call 'acp_reject_permission' tool with id: "${id}".\nPermission Details: ${JSON.stringify(ctx.params, null, 2)}`;
+          const errorMessage = `ACTION BLOCKED: This requires human permission.\nAsk the user for approval.\nIf approved, call 'acp_approve_permission' tool with id: "${id}".\nIf rejected, call 'acp_reject_permission' tool with id: "${id}".\nPermission Details: ${JSON.stringify(context.params, null, 2)}`;
           this.currentToolCallReject(new Error(errorMessage));
           this.currentToolCallResolve = null;
           this.currentToolCallReject = null;
@@ -214,13 +215,13 @@ export class AcpMcpServer {
           if (toolName === "acp_approve_permission") {
             let optionId = args.optionId as string;
             if (!optionId) {
-              const allowOpt = pending.options.find(o => o.kind.startsWith('allow'));
-              optionId = allowOpt ? allowOpt.optionId : pending.options[0].optionId;
+              const allowOpt = pending.options.find(o => (o.kind as string).startsWith('allow'));
+              optionId = (allowOpt ? allowOpt.optionId : pending.options[0].optionId) as string;
             }
             pending.resolve({ outcome: { optionId } });
           } else {
-            const rejectOpt = pending.options.find(o => o.kind.startsWith('reject'));
-            const optionId = rejectOpt ? rejectOpt.optionId : pending.options[0].optionId;
+            const rejectOpt = pending.options.find(o => (o.kind as string).startsWith('reject'));
+            const optionId = (rejectOpt ? rejectOpt.optionId : pending.options[0].optionId) as string;
             pending.resolve({ outcome: { optionId } });
           }
           this.pendingPermissions.delete(id);
