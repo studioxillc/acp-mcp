@@ -22,7 +22,7 @@ export class AcpMcpServer {
   private permissionCounter = 0;
 
   public attachHitlHandlers(client: any) {
-    client.onRequest("client/requestPermission", async (ctx: any) => {
+    client.onRequest("session/request_permission", async (ctx: any) => {
       this.permissionCounter++;
       const id = this.permissionCounter.toString();
       

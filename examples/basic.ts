@@ -68,7 +68,7 @@ mockAgent.onRequest("session/prompt", async (ctx) => {
     resultText = `Hello, ${name}! Welcome to the Agent-Client Protocol MCP bridge.`;
   } else if (promptText.startsWith("/dangerous_command")) {
     // Agent requests permission
-    const response = await ctx.client.request("client/requestPermission", {
+    const response = await ctx.client.request("session/request_permission", {
       options: [
         { kind: "allow_once", optionId: "allow", label: "Allow" },
         { kind: "reject_once", optionId: "reject", label: "Reject" }
