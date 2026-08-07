@@ -6,7 +6,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { AcpMcpServerOptions } from "./types.js";
-import type { ActiveSession, AvailableCommand, Client } from "@agentclientprotocol/sdk";
+import type { ActiveSession, AvailableCommand, ClientApp } from "@agentclientprotocol/sdk";
 
 export class AcpMcpServer {
   public readonly server: Server;
@@ -21,7 +21,7 @@ export class AcpMcpServer {
   private pendingPermissions = new Map<string, { resolve: (outcome: unknown) => void, options: Record<string, unknown>[] }>();
   private permissionCounter = 0;
 
-  public attachHitlHandlers(client: Client) {
+  public attachHitlHandlers(client: ClientApp) {
     client.onRequest("session/request_permission", async (ctx: unknown) => {
       const context = ctx as { params: { options: Record<string, unknown>[] } };
       this.permissionCounter++;
@@ -29,7 +29,7 @@ export class AcpMcpServer {
       
       return new Promise((resolve) => {
         this.pendingPermissions.set(id, {
-          resolve,
+          resolve: resolve as (outcome: unknown) => void,
           options: context.params.options
         });
 
@@ -213,15 +213,15 @@ export class AcpMcpServer {
           }
           
           if (toolName === "acp_approve_permission") {
-            let optionId = args.optionId as string;
+            let optionId = args.optionId as string | undefined;
             if (!optionId) {
-              const allowOpt = pending.options.find(o => (o.kind as string).startsWith('allow'));
-              optionId = (allowOpt ? allowOpt.optionId : pending.options[0].optionId) as string;
+              const allowOpt = pending.options.find(o => (o.kind as string | undefined)?.startsWith('allow'));
+              optionId = (allowOpt ? allowOpt.optionId : pending.options[0]?.optionId) as string | undefined;
             }
             pending.resolve({ outcome: { optionId } });
           } else {
-            const rejectOpt = pending.options.find(o => (o.kind as string).startsWith('reject'));
-            const optionId = (rejectOpt ? rejectOpt.optionId : pending.options[0].optionId) as string;
+            const rejectOpt = pending.options.find(o => (o.kind as string | undefined)?.startsWith('reject'));
+            const optionId = (rejectOpt ? rejectOpt.optionId : pending.options[0]?.optionId) as string | undefined;
             pending.resolve({ outcome: { optionId } });
           }
           this.pendingPermissions.delete(id);
