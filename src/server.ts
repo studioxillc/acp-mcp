@@ -6,7 +6,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { AcpMcpServerOptions } from "./types.js";
-import type { ActiveSession, AvailableCommand, ClientApp } from "@agentclientprotocol/sdk";
+import type { ActiveSession, AvailableCommand } from "@agentclientprotocol/sdk";
 
 export class AcpMcpServer {
   public readonly server: Server;
@@ -21,7 +21,7 @@ export class AcpMcpServer {
   private pendingPermissions = new Map<string, { resolve: (outcome: unknown) => void, options: Record<string, unknown>[] }>();
   private permissionCounter = 0;
 
-  public attachHitlHandlers(client: ClientApp) {
+  public attachHitlHandlers(client: import("@agentclientprotocol/sdk").ClientApp) {
     client.onRequest("session/request_permission", async (ctx: unknown) => {
       const context = ctx as { params: { options: Record<string, unknown>[] } };
       this.permissionCounter++;
@@ -213,18 +213,13 @@ export class AcpMcpServer {
             throw new Error(`No pending permission with ID: ${id}`);
           }
           
-          if (toolName === "acp_approve_permission") {
-            let optionId = args.optionId as string | undefined;
-            if (!optionId) {
-              const allowOpt = pending.options.find(o => (o.kind as string | undefined)?.startsWith('allow'));
-              optionId = (allowOpt ? allowOpt.optionId : pending.options[0]?.optionId) as string | undefined;
-            }
-            pending.resolve({ outcome: { optionId } });
-          } else {
-            const rejectOpt = pending.options.find(o => (o.kind as string | undefined)?.startsWith('reject'));
-            const optionId = (rejectOpt ? rejectOpt.optionId : pending.options[0]?.optionId) as string | undefined;
-            pending.resolve({ outcome: { optionId } });
+          const kind = toolName.includes("approve") ? "allow" : "reject";
+          let optionId = args.optionId as string | undefined;
+          if (!optionId) {
+            const opt = pending.options.find(o => (o.kind as string | undefined)?.startsWith(kind)) || pending.options[0];
+            optionId = opt?.optionId as string | undefined;
           }
+          pending.resolve({ outcome: { optionId } });
           this.pendingPermissions.delete(id);
 
         } else {
@@ -249,10 +244,14 @@ export class AcpMcpServer {
         }
 
         // Wait for the background loop to receive the 'stop' message, with a 30s timeout
+        let timer: ReturnType<typeof setTimeout>;
         const timeoutPromise = new Promise<string>((_, reject) =>
-          setTimeout(() => reject(new Error("Timeout waiting for agent response")), 30000)
+          timer = setTimeout(() => reject(new Error("Timeout waiting for agent response")), 30000)
         );
-        const finalResult = await Promise.race([responsePromise, timeoutPromise]);
+        
+        const finalResult = await Promise.race([responsePromise, timeoutPromise]).finally(() => {
+          clearTimeout(timer);
+        });
 
         return {
           content: [
