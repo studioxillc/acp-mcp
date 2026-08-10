@@ -6,7 +6,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { AcpMcpServerOptions } from "./types.js";
-import type { ActiveSession, AvailableCommand, ClientApp } from "@agentclientprotocol/sdk";
+import type { ActiveSession, AvailableCommand } from "@agentclientprotocol/sdk";
 
 export class AcpMcpServer {
   public readonly server: Server;
