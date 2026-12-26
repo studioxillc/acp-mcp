@@ -1,5 +1,5 @@
 {
-  "name": "@thestudioxi/acp-mcp",
+  "name": "@studioxi/acp-mcp",
   "version": "0.1.0",
   "description": "Register Agent-Client Protocol tools as an MCP server",
   "publishConfig": {
