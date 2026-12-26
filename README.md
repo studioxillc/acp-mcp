@@ -23,8 +23,8 @@ The bridge consists of a core `AcpMcpServer` class that holds an active ACP `Act
 ## Installation
 
 ```bash
-bun add acp-mcp
-# or npm install acp-mcp
+bun add @thestudioxi/acp-mcp
+# or npm install @thestudioxi/acp-mcp
 ```
 
 ## How to Use
@@ -32,7 +32,7 @@ bun add acp-mcp
 Here is a basic example showing how to connect an ACP agent to MCP over stdio:
 
 ```typescript
-import { AcpMcpServer } from "acp-mcp";
+import { AcpMcpServer } from "@thestudioxi/acp-mcp";
 import { client, agent } from "@agentclientprotocol/sdk";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
