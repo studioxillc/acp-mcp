@@ -2,15 +2,19 @@
   "name": "@studioxi/acp-mcp",
   "version": "0.1.0",
   "description": "Register Agent-Client Protocol tools as an MCP server",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/studioxillc/acp-mcp.git"
+  },
   "publishConfig": {
     "access": "public"
   },
   "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "types": "dist/src/index.d.ts",
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
+      "types": "./dist/src/index.d.ts",
       "import": "./dist/index.js"
     }
   },

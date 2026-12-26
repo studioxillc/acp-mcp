@@ -4,8 +4,14 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
 
 jobs:
   release:
@@ -15,6 +21,18 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+
+      # npm Trusted Publishing (OIDC) requires npm >= 11.5.1 and Node >= 22.14.0.
+      - name: Ensure npm supports Trusted Publishing
+        run: |
+          npm install -g npm@latest
+          node -v
+          npm -v
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v1
         with:
@@ -23,11 +41,21 @@ jobs:
       - name: Install Dependencies
         run: bun install
 
+      - name: Lint
+        run: bun run lint
+
+      - name: Test
+        run: bun test
+
+      - name: Build
+        run: bun run build
+
       - name: Create Release Pull Request or Publish to npm
         id: changesets
         uses: changesets/action@v1
         with:
-          publish: bun run release
+          # Build, then publish with npm so Trusted Publishing (OIDC) is used.
+          # Skip when this version is already on the registry.
+          publish: bun run build && node scripts/publish-if-needed.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
